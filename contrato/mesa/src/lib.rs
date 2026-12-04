@@ -428,3 +428,222 @@ impl Farol {
         let turno_de_jugador = apostando(m.fase);
         let limite = if turno_de_jugador { m.limite } else { m.limite * 5 };
         if env.ledger().sequence() - m.ledger < limite {
+            return Err(Error::AunHayTiempo);
+        }
+        if turno_de_jugador {
+            let mut j = m.jugadores.get_unchecked(m.turno);
+            j.retirado = true;
+            m.jugadores.set(m.turno, j);
+            seguir(&env, &mut m);
+        } else {
+            for i in 0..m.jugadores.len() {
+                let mut j = m.jugadores.get_unchecked(i);
+                j.fichas += j.total;
+                j.total = 0;
+                j.ronda = 0;
+                m.jugadores.set(i, j);
+            }
+            m.fase = ESPERA;
+            m.ledger = env.ledger().sequence();
+        }
+        guardar(&env, id, &m);
+        Ok(())
+    }
+}
+
+// ---------- almacenamiento ----------
+
+fn leer(env: &Env, id: u32) -> Result<Mesa, Error> {
+    env.storage().persistent().get(&Clave::Mesa(id)).ok_or(Error::NoExiste)
+}
+
+fn guardar(env: &Env, id: u32, m: &Mesa) {
+    let k = Clave::Mesa(id);
+    env.storage().persistent().set(&k, m);
+    env.storage().persistent().extend_ttl(&k, DIA, 30 * DIA);
+    env.storage().instance().extend_ttl(DIA, 30 * DIA);
+}
+
+fn fichas(env: &Env) -> token::Client<'_> {
+    let t: Address = env.storage().instance().get(&Clave::Token).unwrap();
+    token::Client::new(env, &t)
+}
+
+fn solo_crupier(env: &Env) {
+    let c: Address = env.storage().instance().get(&Clave::Crupier).unwrap();
+    c.require_auth();
+}
+
+fn limpiar_resultado(env: &Env, m: &mut Mesa) {
+    m.abiertas = Vec::new(env);
+    m.premios = Vec::new(env);
+}
+
+// ---------- reglas ----------
+
+fn en_fase(m: &Mesa, fase: u32) -> Result<(), Error> {
+    if m.fase == fase { Ok(()) } else { Err(Error::FaseIncorrecta) }
+}
+
+fn apostando(fase: u32) -> bool {
+    matches!(fase, PREFLOP | FLOP | TURN | RIVER)
+}
+
+fn vivo(m: &Mesa, i: u32) -> bool {
+    m.jugadores.get(i).map_or(false, |j| !j.retirado)
+}
+
+fn apostar(m: &mut Mesa, i: u32, monto: i128) {
+    let mut j = m.jugadores.get_unchecked(i);
+    let x = monto.min(j.fichas);
+    j.fichas -= x;
+    j.ronda += x;
+    j.total += x;
+    m.jugadores.set(i, j);
+}
+
+fn subir(m: &mut Mesa, i: u32, hasta: i128) {
+    let j = m.jugadores.get_unchecked(i);
+    apostar(m, i, hasta - j.ronda);
+    let salto = hasta - m.apuesta;
+    if salto > m.subida {
+        m.subida = salto;
+    }
+    m.apuesta = hasta;
+}
+
+/// Pasa el turno, o cierra la ronda si ya no falta nadie.
+fn seguir(env: &Env, m: &mut Mesa) {
+    m.ledger = env.ledger().sequence();
+    let n = m.jugadores.len();
+    let vivos = (0..n).filter(|i| vivo(m, *i)).count();
+    if vivos == 1 {
+        // todos se retiraron: gana sin mostrar cartas
+        let mut puntos = Vec::new(env);
+        for _ in 0..ASIENTOS {
+            puntos.push_back(0);
+        }
+        return pagar(env, m, &puntos);
+    }
+    let con_fichas = (0..n).filter(|i| vivo(m, *i) && m.jugadores.get_unchecked(*i).fichas > 0).count();
+    for k in 1..=n {
+        let i = (m.turno + k) % n;
+        let j = m.jugadores.get_unchecked(i);
+        if j.retirado || j.fichas == 0 {
+            continue;
+        }
+        let debe = j.ronda < m.apuesta;
+        // si es el único con fichas solo decide cuando debe igualar
+        if debe || (!j.actuo && con_fichas > 1) {
+            m.turno = i;
+            return;
+        }
+    }
+    m.fase += 1;
+}
+
+/// Reparte el bote por niveles (botes laterales y empates incluidos).
+fn pagar(env: &Env, m: &mut Mesa, puntos: &Vec<u32>) {
+    let n = m.jugadores.len();
+    let mut premios: Vec<i128> = Vec::new(env);
+    for _ in 0..n {
+        premios.push_back(0);
+    }
+    let mut piso: i128 = 0;
+    let mut sobrante: i128 = 0; // capas sin jugadores vivos
+    let mut ultimos: Vec<u32> = Vec::new(env);
+    loop {
+        let techo = m.jugadores.iter().map(|j| j.total).filter(|t| *t > piso).min();
+        let Some(techo) = techo else { break };
+        let mut bote: i128 = 0;
+        let mut mejor: Option<u32> = None;
+        let mut ganan: Vec<u32> = Vec::new(env);
+        for i in 0..n {
+            let j = m.jugadores.get_unchecked(i);
+            if j.total < techo {
+                continue;
+            }
+            bote += techo - piso;
+            if j.retirado {
+                continue;
+            }
+            let p = puntos.get_unchecked(i);
+            if mejor.map_or(true, |x| p > x) {
+                mejor = Some(p);
+                ganan = Vec::new(env);
+            }
+            if mejor == Some(p) {
+                ganan.push_back(i);
+            }
+        }
+        if ganan.is_empty() {
+            sobrante += bote;
+        } else {
+            repartir_entre(&mut premios, &ganan, bote);
+            ultimos = ganan;
+        }
+        piso = techo;
+    }
+    if sobrante > 0 && !ultimos.is_empty() {
+        repartir_entre(&mut premios, &ultimos, sobrante);
+    } else if sobrante > 0 {
+        // nadie vivo puso fichas (p. ej. se retiraron las ciegas): gana el que queda
+        for i in 0..n {
+            if vivo(m, i) {
+                premios.set(i, sobrante);
+                break;
+            }
+        }
+    }
+    for i in 0..n {
+        let mut j = m.jugadores.get_unchecked(i);
+        j.fichas += premios.get_unchecked(i);
+        j.total = 0;
+        j.ronda = 0;
+        m.jugadores.set(i, j);
+    }
+    m.premios = premios;
+    m.apuesta = 0;
+    m.fase = ESPERA;
+    m.ledger = env.ledger().sequence();
+}
+
+fn repartir_entre(premios: &mut Vec<i128>, ganan: &Vec<u32>, bote: i128) {
+    let parte = bote / ganan.len() as i128;
+    let mut resto = bote - parte * ganan.len() as i128;
+    for i in ganan.iter() {
+        premios.set(i, premios.get_unchecked(i) + parte + resto);
+        resto = 0; // la ficha suelta va al primero
+    }
+}
+
+// ---------- pruebas ZK ----------
+// Las entradas públicas SIEMPRE se arman con el estado del contrato, así una
+// prueba válida de otra mano no sirve aquí.
+
+fn num(b: &mut Bytes, x: u32) {
+    b.extend_from_array(&[0; 28]);
+    b.extend_from_array(&x.to_be_bytes());
+}
+
+fn campo(b: &mut Bytes, x: &BytesN<32>) {
+    b.extend_from_array(&x.to_array());
+}
+
+pub fn verificar_real(env: &Env, circuito: u32, prueba: &Bytes, pi: &Bytes) -> Result<(), Error> {
+    let vk: Bytes = env.storage().instance().get(&Clave::Vk(circuito)).ok_or(Error::SinLlave)?;
+    UltraHonkVerifier::new(env, &vk)
+        .and_then(|v| v.verify(prueba, pi))
+        .map_err(|_| Error::PruebaInvalida)
+}
+
+#[cfg(not(test))]
+use verificar_real as verificar;
+
+// En las pruebas de reglas, "prueba" = keccak(circuito || entradas públicas):
+// así también se comprueba que las entradas salen del estado correcto.
+#[cfg(test)]
+fn verificar(env: &Env, circuito: u32, prueba: &Bytes, pi: &Bytes) -> Result<(), Error> {
+    let _ = Error::SinLlave;
+    if *prueba == pruebas::falsa(env, circuito, pi) { Ok(()) } else { Err(Error::PruebaInvalida) }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "farol",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "preparar": "bash herramientas/preparar.sh",
+    "muestras": "node herramientas/muestras.mjs",
+    "desplegar": "node herramientas/desplegar.mjs",
+    "web": "esbuild web/app.js --bundle --format=esm --minify --define:global=globalThis --outfile=web/public/app.js",
+    "start": "npm run web && node servidor/arrancar.mjs",
+    "test": "cd circuitos/comun && ../../.local/bin/nargo test && cd ../../contrato && cargo test --release",
+    "prueba:mano": "node herramientas/mano.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0",
+    "buffer": "^6.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

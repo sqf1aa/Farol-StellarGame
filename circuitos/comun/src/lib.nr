@@ -128,3 +128,93 @@ pub fn puntaje5(mano: [u32; 5]) -> u32 {
         }
     }
     let mut o: [u32; 5] = [0; 5];
+    for i in 0..5 {
+        o[i] = clave[i] % 16;
+    }
+
+    // iguales: 5 nada, 7 par, 9 doble par, 11 trio, 13 full, 17 poker
+    let seguida = (iguales == 5) & (o[0] == o[4] + 4);
+    let rueda = (iguales == 5) & (o[0] == 12) & (o[1] == 3);
+
+    let mut cat: u32 = 0;
+    if iguales == 7 { cat = 1; }
+    if iguales == 9 { cat = 2; }
+    if iguales == 11 { cat = 3; }
+    if seguida | rueda { cat = 4; }
+    if color { cat = 5; }
+    if iguales == 13 { cat = 6; }
+    if iguales == 17 { cat = 7; }
+    if color & (seguida | rueda) { cat = 8; }
+
+    let mut p = cat;
+    if rueda {
+        o = [3, 2, 1, 0, 0]; // A-5: el as vale como el mas bajo
+    }
+    for i in 0..5 {
+        p = p * 16 + o[i];
+    }
+    p
+}
+
+fn c(valor: u32, palo: u32) -> u32 {
+    palo * 13 + valor
+}
+
+#[test]
+fn orden_de_categorias() {
+    let manos: [[u32; 5]; 9] = [
+        [c(12, 0), c(10, 1), c(8, 2), c(5, 3), c(2, 0)], // carta alta
+        [c(0, 0), c(0, 1), c(2, 2), c(3, 3), c(5, 0)], // par
+        [c(0, 0), c(0, 1), c(1, 2), c(1, 3), c(5, 0)], // doble par
+        [c(0, 0), c(0, 1), c(0, 2), c(3, 3), c(5, 0)], // trio
+        [c(12, 0), c(0, 1), c(1, 2), c(2, 3), c(3, 0)], // rueda
+        [c(0, 1), c(2, 1), c(5, 1), c(7, 1), c(8, 1)], // color
+        [c(0, 0), c(0, 1), c(0, 2), c(1, 3), c(1, 0)], // full
+        [c(0, 0), c(0, 1), c(0, 2), c(0, 3), c(1, 0)], // poker
+        [c(12, 2), c(0, 2), c(1, 2), c(2, 2), c(3, 2)], // escalera de color
+    ];
+    for i in 0..8 {
+        assert(puntaje5(manos[i]) < puntaje5(manos[i + 1]));
+    }
+}
+
+#[test]
+fn desempates() {
+    // la rueda pierde contra 6 alta
+    assert(
+        puntaje5([c(12, 0), c(0, 1), c(1, 2), c(2, 3), c(3, 0)])
+            < puntaje5([c(0, 1), c(1, 2), c(2, 3), c(3, 0), c(4, 0)]),
+    );
+    // mismo par, mejor acompanante
+    assert(
+        puntaje5([c(5, 0), c(5, 1), c(3, 2), c(2, 3), c(0, 0)])
+            < puntaje5([c(5, 2), c(5, 3), c(12, 2), c(2, 1), c(0, 0)]),
+    );
+    // palos no desempatan
+    assert(
+        puntaje5([c(5, 0), c(5, 1), c(3, 2), c(2, 3), c(0, 0)])
+            == puntaje5([c(5, 2), c(5, 3), c(3, 0), c(2, 1), c(0, 1)]),
+    );
+}
+
+#[test]
+fn siete_cartas() {
+    // tablero: color de palo 2; mano aporta la quinta
+    let p = puntaje7([c(12, 2), c(0, 1), c(3, 2), c(5, 2), c(7, 2), c(9, 2), c(0, 0)]);
+    assert(p / 1048576 == 5);
+}
+
+#[test]
+fn mazo_bien() {
+    let mut o: [Field; 52] = [0; 52];
+    for i in 0..52 { o[i] = 51 - i as Field; }
+    mazo_completo(o, 7);
+}
+
+#[test(should_fail)]
+fn mazo_repetido() {
+    let mut o: [Field; 52] = [0; 52];
+    for i in 0..52 { o[i] = i as Field; }
+    o[3] = 4;
+    mazo_completo(o, 7);
+}

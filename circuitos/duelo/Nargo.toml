@@ -1,0 +1,7 @@
+[package]
+name = "duelo"
+type = "bin"
+authors = [""]
+
+[dependencies]
+comun = { path = "../comun" }

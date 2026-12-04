@@ -88,3 +88,113 @@ pub struct Mesa {
     pub subida: i128, // subida mínima
     pub ledger: u32,  // último movimiento
     pub jugadores: Vec<Jugador>,
+    pub raiz: BytesN<32>,
+    pub manos: Vec<BytesN<32>>,
+    pub cifras: Vec<BytesN<32>>,
+    pub comunes: Vec<u32>,
+    pub abiertas: Vec<u32>, // 12 cartas del último duelo (99 = no se mostró)
+    pub premios: Vec<i128>, // lo cobrado por asiento en la última mano
+}
+
+#[contracttype]
+enum Clave {
+    Admin,
+    Crupier,
+    Token,
+    Siguiente,
+    Vk(u32),
+    Mesa(u32),
+    Mazo(BytesN<32>),
+}
+
+#[contract]
+pub struct Farol;
+
+#[contractimpl]
+impl Farol {
+    pub fn __constructor(env: Env, admin: Address, crupier: Address, token: Address) {
+        let s = env.storage().instance();
+        s.set(&Clave::Admin, &admin);
+        s.set(&Clave::Crupier, &crupier);
+        s.set(&Clave::Token, &token);
+        s.set(&Clave::Siguiente, &0u32);
+    }
+
+    /// Guarda la llave de verificación de un circuito. Solo se escribe una vez.
+    pub fn poner_llave(env: Env, circuito: u32, vk: Bytes) -> Result<(), Error> {
+        let admin: Address = env.storage().instance().get(&Clave::Admin).unwrap();
+        admin.require_auth();
+        let k = Clave::Vk(circuito);
+        if circuito > C_DUELO || env.storage().instance().has(&k) {
+            return Err(Error::DatosInvalidos);
+        }
+        UltraHonkVerifier::new(&env, &vk).map_err(|_| Error::DatosInvalidos)?;
+        env.storage().instance().set(&k, &vk);
+        Ok(())
+    }
+
+    pub fn crear(env: Env, quien: Address, ciega: i128, min: i128, max: i128, limite: u32) -> Result<u32, Error> {
+        quien.require_auth();
+        if ciega < 2 || min < ciega || max < min || limite < 6 {
+            return Err(Error::DatosInvalidos);
+        }
+        let id: u32 = env.storage().instance().get(&Clave::Siguiente).unwrap();
+        env.storage().instance().set(&Clave::Siguiente, &(id + 1));
+        let m = Mesa {
+            ciega,
+            min,
+            max,
+            limite,
+            fase: ESPERA,
+            mano: 0,
+            boton: 0,
+            turno: 0,
+            apuesta: 0,
+            subida: ciega,
+            ledger: env.ledger().sequence(),
+            jugadores: Vec::new(&env),
+            raiz: BytesN::from_array(&env, &[0; 32]),
+            manos: Vec::new(&env),
+            cifras: Vec::new(&env),
+            comunes: Vec::new(&env),
+            abiertas: Vec::new(&env),
+            premios: Vec::new(&env),
+        };
+        guardar(&env, id, &m);
+        Ok(id)
+    }
+
+    pub fn ver(env: Env, id: u32) -> Result<Mesa, Error> {
+        leer(&env, id)
+    }
+
+    pub fn cuantas(env: Env) -> u32 {
+        env.storage().instance().get(&Clave::Siguiente).unwrap()
+    }
+
+    pub fn sentarse(env: Env, id: u32, quien: Address, entrada: i128) -> Result<(), Error> {
+        quien.require_auth();
+        let mut m = leer(&env, id)?;
+        en_fase(&m, ESPERA)?;
+        if m.jugadores.len() >= ASIENTOS {
+            return Err(Error::MesaLlena);
+        }
+        if entrada < m.min || entrada > m.max {
+            return Err(Error::EntradaInvalida);
+        }
+        if m.jugadores.iter().any(|j| j.dir == quien) {
+            return Err(Error::YaSentado);
+        }
+        fichas(&env).transfer(&quien, &env.current_contract_address(), &entrada);
+        m.jugadores.push_back(Jugador {
+            dir: quien,
+            fichas: entrada,
+            ronda: 0,
+            total: 0,
+            retirado: false,
+            actuo: false,
+        });
+        limpiar_resultado(&env, &mut m);
+        guardar(&env, id, &m);
+        Ok(())
+    }

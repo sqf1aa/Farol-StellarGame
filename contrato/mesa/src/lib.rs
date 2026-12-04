@@ -328,3 +328,103 @@ impl Farol {
             j.ronda = 0;
             j.actuo = false;
             m.jugadores.set(i, j);
+        }
+        m.apuesta = 0;
+        m.subida = m.ciega;
+        m.turno = m.boton;
+        seguir(&env, &mut m);
+        guardar(&env, id, &m);
+        Ok(())
+    }
+
+    /// Los faroleros abren las manos vivas; la prueba trae los puntajes.
+    pub fn resolver(
+        env: Env,
+        id: u32,
+        c1: Vec<u32>,
+        c2: Vec<u32>,
+        puntos: Vec<u32>,
+        prueba: Bytes,
+    ) -> Result<(), Error> {
+        solo_crupier(&env);
+        let mut m = leer(&env, id)?;
+        en_fase(&m, DUELO)?;
+        if c1.len() != ASIENTOS || c2.len() != ASIENTOS || puntos.len() != ASIENTOS {
+            return Err(Error::DatosInvalidos);
+        }
+        let mut pi = Bytes::new(&env);
+        num(&mut pi, m.jugadores.len());
+        for i in 0..ASIENTOS {
+            num(&mut pi, vivo(&m, i) as u32);
+        }
+        m.manos.iter().for_each(|x| campo(&mut pi, &x));
+        campo(&mut pi, &m.raiz);
+        m.comunes.iter().for_each(|x| num(&mut pi, x));
+        for v in [&c1, &c2, &puntos] {
+            v.iter().for_each(|x| num(&mut pi, x));
+        }
+        verificar(&env, C_DUELO, &prueba, &pi)?;
+
+        for i in 0..ASIENTOS {
+            let v = vivo(&m, i);
+            m.abiertas.push_back(if v { c1.get_unchecked(i) } else { 99 });
+            m.abiertas.push_back(if v { c2.get_unchecked(i) } else { 99 });
+        }
+        pagar(&env, &mut m, &puntos);
+        guardar(&env, id, &m);
+        Ok(())
+    }
+
+    pub fn jugar(env: Env, id: u32, quien: Address, jugada: u32, monto: i128) -> Result<(), Error> {
+        quien.require_auth();
+        let mut m = leer(&env, id)?;
+        if !apostando(m.fase) {
+            return Err(Error::FaseIncorrecta);
+        }
+        let i = m.turno;
+        let mut j = m.jugadores.get_unchecked(i);
+        if j.dir != quien {
+            return Err(Error::NoEsTuTurno);
+        }
+        let falta = m.apuesta - j.ronda;
+        match jugada {
+            RETIRARSE => {
+                j.retirado = true;
+                m.jugadores.set(i, j);
+            }
+            PASAR if falta == 0 => {}
+            IGUALAR if falta > 0 => apostar(&mut m, i, falta),
+            SUBIR => {
+                if monto < m.apuesta + m.subida || monto - j.ronda > j.fichas {
+                    return Err(Error::SubidaInvalida);
+                }
+                subir(&mut m, i, monto);
+            }
+            TODO => {
+                let hasta = j.ronda + j.fichas;
+                if hasta > m.apuesta {
+                    subir(&mut m, i, hasta);
+                } else {
+                    apostar(&mut m, i, j.fichas);
+                }
+            }
+            _ => return Err(Error::JugadaInvalida),
+        }
+        let mut j = m.jugadores.get_unchecked(i);
+        j.actuo = true;
+        m.jugadores.set(i, j);
+        seguir(&env, &mut m);
+        guardar(&env, id, &m);
+        Ok(())
+    }
+
+    /// Cualquiera puede destrabar la mesa: el jugador lento se retira, y si
+    /// fallan los faroleros cada quien recupera lo apostado.
+    pub fn vencer(env: Env, id: u32) -> Result<(), Error> {
+        let mut m = leer(&env, id)?;
+        if m.fase == ESPERA {
+            return Err(Error::FaseIncorrecta);
+        }
+        let turno_de_jugador = apostando(m.fase);
+        let limite = if turno_de_jugador { m.limite } else { m.limite * 5 };
+        if env.ledger().sequence() - m.ledger < limite {

@@ -1,0 +1,90 @@
+#![no_std]
+//! Farol: Hold'em con cartas ocultas. Un solo contrato lleva apuestas, bote
+//! y verificación de las pruebas UltraHonk.
+use soroban_sdk::{
+    contract, contracterror, contractimpl, contracttype, token, Address, Bytes, BytesN, Env, Vec,
+};
+use ultrahonk_soroban_verifier::UltraHonkVerifier;
+
+#[cfg(test)]
+mod pruebas;
+
+// Fases de una mano
+pub const ESPERA: u32 = 0;
+pub const REPARTO: u32 = 1; // faroleros
+pub const PREFLOP: u32 = 2;
+pub const PIDE_FLOP: u32 = 3; // faroleros
+pub const FLOP: u32 = 4;
+pub const PIDE_TURN: u32 = 5; // faroleros
+pub const TURN: u32 = 6;
+pub const PIDE_RIVER: u32 = 7; // faroleros
+pub const RIVER: u32 = 8;
+pub const DUELO: u32 = 9; // faroleros
+
+// Jugadas
+pub const RETIRARSE: u32 = 0;
+pub const PASAR: u32 = 1;
+pub const IGUALAR: u32 = 2;
+pub const SUBIR: u32 = 3; // monto = total al que sube su apuesta de la ronda
+pub const TODO: u32 = 4;
+
+// Circuitos
+pub const C_REPARTO: u32 = 0;
+pub const C_MESA: u32 = 1;
+pub const C_DUELO: u32 = 2;
+
+const ASIENTOS: u32 = 6;
+// módulo del campo escalar de BN254
+const P: [u8; 32] = [
+    0x30, 0x64, 0x4e, 0x72, 0xe1, 0x31, 0xa0, 0x29, 0xb8, 0x50, 0x45, 0xb6, 0x81, 0x81, 0x58, 0x5d,
+    0x28, 0x33, 0xe8, 0x48, 0x79, 0xb9, 0x70, 0x91, 0x43, 0xe1, 0xf5, 0x93, 0xf0, 0x00, 0x00, 0x01,
+];
+const DIA: u32 = 17_280;
+
+#[contracterror]
+#[repr(u32)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Error {
+    NoExiste = 1,
+    FaseIncorrecta = 2,
+    MesaLlena = 3,
+    EntradaInvalida = 4,
+    YaSentado = 5,
+    NoSentado = 6,
+    FaltanJugadores = 7,
+    NoEsTuTurno = 8,
+    JugadaInvalida = 9,
+    SubidaInvalida = 10,
+    DatosInvalidos = 11,
+    PruebaInvalida = 12,
+    MazoRepetido = 13,
+    AunHayTiempo = 14,
+    SinLlave = 15,
+}
+
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct Jugador {
+    pub dir: Address,
+    pub fichas: i128,
+    pub ronda: i128, // apostado en esta ronda
+    pub total: i128, // apostado en toda la mano
+    pub retirado: bool,
+    pub actuo: bool,
+}
+
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct Mesa {
+    pub ciega: i128, // ciega grande; la chica es la mitad
+    pub min: i128,
+    pub max: i128,
+    pub limite: u32, // ledgers por turno
+    pub fase: u32,
+    pub mano: u32,
+    pub boton: u32,
+    pub turno: u32,
+    pub apuesta: i128,
+    pub subida: i128, // subida mínima
+    pub ledger: u32,  // último movimiento
+    pub jugadores: Vec<Jugador>,

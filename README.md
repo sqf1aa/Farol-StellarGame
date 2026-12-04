@@ -60,13 +60,4 @@ más 5 s por ledger. Verificar gasta unos 280 M de instrucciones (límite de la 
 - La cuenta del crupier envía las pruebas: no puede falsear cartas, pero sí dejar de responder.
 - El monedero vive en el navegador (`localStorage`). Solo para testnet. Sin auditar.
 
-## Créditos
 
-Inspirado en [stellar-poker-cosnarks](https://github.com/catmcgee/stellar-poker-cosnarks), de Cat McGee:
-de ahí viene el diseño ZK + MPC (tres circuitos sobre un mazo formado por tres permutaciones). Ese
-repositorio no declara licencia; los circuitos, el contrato, el servidor y la interfaz de Farol se
-escribieron de nuevo.
-
-`contrato/verificador` es [rs-soroban-ultrahonk](https://github.com/yugocabrio/rs-soroban-ultrahonk) (MIT, ver su
-`LICENSE`), tomado de la copia adaptada a co-noir que trae ese repositorio y modificado para leer pruebas sin relleno.
-Pruebas con [co-noir](https://github.com/TaceoLabs/co-snarks), de TACEO.

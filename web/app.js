@@ -198,3 +198,40 @@ function mandos(i, n, turno) {
       const falta = m.apuesta - j.ronda, tope = j.ronda + j.fichas, min = m.apuesta + m.subida
       der = `<button class="vidrio" data-j="0" ${off}>Retirarme</button>${falta === 0n ? `<button data-j="1" ${off}>Pasar</button>` : `<button data-j="2" ${off}>Igualar ${f(falta < j.fichas ? falta : j.fichas)}</button>`}`
       if (tope > min) {
+        const a = Math.ceil(Number(min) / 1e7), b = Math.floor(Number(tope) / 1e7)
+        der += `<span class="subir"><input type="range" aria-label="Subir a" min="${a}" max="${b}" value="${a}"><output>${a}</output><button class="lima" data-j="3" ${off}>Subir</button></span>`
+      }
+      der += `<button class="vidrio" data-j="4" ${off}>Voy con todo</button>`
+    }
+  }
+  M.innerHTML = izq + `<div class="acciones">${der}</div>`
+  const id = enMesa, quien = kp.publicKey()
+  const en = (s, fn) => { const e = M.querySelector(s); if (e) e.onclick = fn }
+  en('#sentar', () => hacer('Tomando asiento…', () => enviar('sentarse', { id, quien, entrada: 1000n * X })))
+  en('#bot', () => hacer('Llamando a un bot…', () => api('bot/' + id, { method: 'POST' })))
+  en('#irme', () => hacer('Cobrando tus fichas…', () => enviar('levantarse', { id, quien })))
+  en('#repartir', () => hacer('Poniendo las ciegas…', () => enviar('empezar', { id, quien })))
+  const rango = M.querySelector('input[type=range]')
+  if (rango) rango.oninput = () => (M.querySelector('output').textContent = rango.value)
+  M.querySelectorAll('[data-j]').forEach(b => (b.onclick = () => {
+    const jugada = Number(b.dataset.j)
+    hacer('Firmando tu jugada…', () => enviar('jugar', { id, quien, jugada, monto: jugada === 3 ? BigInt(rango.value) * X : 0n }))
+  }))
+}
+
+function verPruebas() {
+  const d = $('dialog')
+  d.innerHTML = `<h2>No nos creas. Verifica.</h2><p>Cada paso de la mano lleva una prueba UltraHonk que el contrato comprueba antes de mover una ficha.</p>
+  <ol>${bitacora.map(b => `<li><span>${QUE[b.circuito] || esc(b.circuito)}, mano ${Number(b.mano)}</span>${b.hash ? `<span>${(b.ms / 1000).toFixed(1)} s, <a target="_blank" rel="noopener" href="https://stellar.expert/explorer/testnet/tx/${esc(b.hash)}">ver en Stellar</a></span>` : '<span>se volvió a intentar</span>'}</li>`).join('') || '<li>Todavía no hay pruebas en esta mesa.</li>'}</ol>
+  <form method="dialog"><button>Cerrar</button></form>`
+  d.showModal()
+}
+
+function ruta() { const h = location.hash.slice(1); if (/^\d+$/.test(h)) entrar(Number(h)); else inicio() }
+llave()
+try {
+  await verSaldo()
+  await conectar()
+  addEventListener('hashchange', ruta)
+  ruta()
+} catch (e) { app.innerHTML = `<main class="inicio"><nav><a class="marca" href="/">Farol</a></nav><div class="abajo"><h1>La red no contesta. <em>Recarga.</em></h1></div></main>`; console.error(e) }

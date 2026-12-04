@@ -78,3 +78,51 @@ const rutas = {
   async abrir({ mesa }) {
     const m = await leerMesa(mesa)
     if (m.fase !== 9) throw new Error('no hay duelo')
+    const ap = aporteDe(mesa, m, false)
+    return { masc: m.jugadores.map((j, i) => (j.retirado ? null : ap.masc.slice(2 * i, 2 * i + 2))) }
+  },
+}
+
+// Única ruta abierta: un jugador pide, con su firma, las máscaras de SUS cartas.
+async function mascaras({ mesa, mano, asiento, ts, firma }) {
+  if (Math.abs(Date.now() - ts) > 120_000) throw new Error('firma vencida')
+  const m = await leerMesa(mesa)
+  if (m.fase < 2 || m.mano !== mano) throw new Error('mano no disponible')
+  const j = m.jugadores[asiento]
+  const texto = Buffer.from(mensaje(mesa, mano, asiento, ts))
+  if (!j || !Keypair.fromPublicKey(j.dir).verify(texto, Buffer.from(String(firma), 'base64'))) throw new Error('firma inválida')
+  return { masc: aporteDe(mesa, m, false).masc.slice(2 * asiento, 2 * asiento + 2) }
+}
+
+async function pedir(url, cuerpo) {
+  const r = await fetch(url, {
+    method: 'POST', body: JSON.stringify(cuerpo),
+    headers: { 'content-type': 'application/json', 'x-clave': CLAVE.toString() },
+  })
+  if (!r.ok) throw new Error(`${url}: ${await r.text()}`)
+  return r.json()
+}
+
+http.createServer(async (req, res) => {
+  res.setHeader('access-control-allow-origin', '*')
+  res.setHeader('access-control-allow-headers', 'content-type')
+  if (req.method === 'OPTIONS') return res.end()
+  try {
+    if (req.method === 'GET') return res.end('{"ok":true}')
+    const nombre = req.url.slice(1)
+    let f = nombre === 'mascaras' ? mascaras : null
+    if (!f && Object.hasOwn(rutas, nombre)) {
+      const k = Buffer.from(String(req.headers['x-clave'] || ''))
+      if (k.length !== CLAVE.length || !timingSafeEqual(k, CLAVE)) { res.statusCode = 401; return res.end('no') }
+      f = rutas[nombre]
+    }
+    if (!f) { res.statusCode = 404; return res.end('?') }
+    let cuerpo = ''
+    for await (const t of req) { cuerpo += t; if (cuerpo.length > 4e6) throw new Error('muy grande') }
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(await f(JSON.parse(cuerpo))))
+  } catch (e) {
+    res.statusCode = 400
+    res.end(JSON.stringify({ error: e.message }))
+  }
+}).listen(7100 + id, '127.0.0.1', () => console.log(`farolero ${id} en :${7100 + id}`))

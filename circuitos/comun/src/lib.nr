@@ -58,3 +58,73 @@ pub fn sellar(mazo: [Field; 52], sales: [Field; 52]) -> ([Field; 52], Field) {
     }
     let mut n: u32 = 32;
     for _ in 0..6 {
+        let mut sig: [Field; 64] = [0; 64];
+        for i in 0..32 {
+            if i < n {
+                sig[i] = h2(nivel[2 * i], nivel[2 * i + 1]);
+            }
+        }
+        nivel = sig;
+        n = n / 2;
+    }
+    (sellos, nivel[0])
+}
+
+// ---------- manos ----------
+
+// Mejor puntaje de 5 entre 7 cartas. Mayor = mejor.
+pub fn puntaje7(c: [u32; 7]) -> u32 {
+    let mut mejor: u32 = 0;
+    for x in 0..7 {
+        for y in (x + 1)..7 {
+            let mut mano: [u32; 5] = [0; 5];
+            let mut k: u32 = 0;
+            for i in 0..7 {
+                if (i != x) & (i != y) {
+                    mano[k] = c[i];
+                    k += 1;
+                }
+            }
+            let p = puntaje5(mano);
+            if p > mejor {
+                mejor = p;
+            }
+        }
+    }
+    mejor
+}
+
+// categoria * 16^5 + cinco valores ordenados por (repeticiones, valor).
+pub fn puntaje5(mano: [u32; 5]) -> u32 {
+    let mut v: [u32; 5] = [0; 5];
+    let mut palo: [u32; 5] = [0; 5];
+    for i in 0..5 {
+        v[i] = mano[i] % 13;
+        palo[i] = mano[i] / 13;
+    }
+    let color = (palo[0] == palo[1])
+        & (palo[0] == palo[2])
+        & (palo[0] == palo[3])
+        & (palo[0] == palo[4]);
+
+    // clave = repeticiones*16 + valor, asi los pares y trios quedan adelante
+    let mut clave: [u32; 5] = [0; 5];
+    let mut iguales: u32 = 0; // pares ordenados iguales, contando ambos sentidos
+    for i in 0..5 {
+        let mut rep: u32 = 0;
+        for j in 0..5 {
+            rep += (v[i] == v[j]) as u32;
+        }
+        iguales += rep;
+        clave[i] = rep * 16 + v[i];
+    }
+    for i in 0..4 {
+        for j in 0..(4 - i) {
+            if clave[j] < clave[j + 1] {
+                let t = clave[j];
+                clave[j] = clave[j + 1];
+                clave[j + 1] = t;
+            }
+        }
+    }
+    let mut o: [u32; 5] = [0; 5];

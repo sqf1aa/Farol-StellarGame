@@ -1,0 +1,6 @@
+node_modules
+.local
+target
+contrato/**/test_snapshots
+web/public/app.js
+.DS_Store

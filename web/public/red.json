@@ -1,0 +1,10 @@
+{
+  "contrato": "CABQA2G4XQWEPKMZE5GPB7SYKKX7ABGHW52ZFNERO2RPJU7GFKTCW2M7",
+  "rpc": "https://soroban-testnet.stellar.org",
+  "red": "Test SDF Network ; September 2015",
+  "faroleros": [
+    "http://127.0.0.1:7100",
+    "http://127.0.0.1:7101",
+    "http://127.0.0.1:7102"
+  ]
+}

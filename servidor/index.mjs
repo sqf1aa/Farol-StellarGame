@@ -98,3 +98,33 @@ async function vuelta() {
 })()
 
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' }
+const PUB = path.join(RAIZ, 'web/public')
+const json = x => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? v.toString() : v))
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x')
+  try {
+    if (url.pathname.startsWith('/api/')) {
+      res.setHeader('content-type', 'application/json')
+      const [, , que, id] = url.pathname.split('/')
+      if (que === 'mesas') {
+        return res.end(json([...mesas].map(([id, m]) => ({ id, ciega: m.ciega, fase: m.fase, sentados: m.jugadores.length })).reverse()))
+      }
+      if (que === 'bitacora') return res.end(json(bitacora.get(Number(id)) || []))
+      if (que === 'faroleros') {
+        return res.end(json(await Promise.all(PARES.map(u => fetch(u).then(r => r.ok, () => false)))))
+      }
+      if (que === 'bot' && req.method === 'POST') return res.end(json(await invitarBot(Number(id))))
+      res.statusCode = 404
+      return res.end('{}')
+    }
+    const f = path.join(PUB, path.normalize(url.pathname === '/' ? '/index.html' : url.pathname))
+    if (!f.startsWith(PUB + path.sep)) throw new Error('no')
+    const b = await readFile(f)
+    res.setHeader('content-type', TIPOS[path.extname(f)] || 'application/octet-stream')
+    res.end(b)
+  } catch (e) {
+    res.statusCode = url.pathname.startsWith('/api/') ? 400 : 404
+    res.end(json({ error: e.message }))
+  }
+}).listen(PUERTO, '127.0.0.1', () => console.log(`Farol en http://localhost:${PUERTO}`))

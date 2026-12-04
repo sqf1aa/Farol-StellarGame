@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["mesa"]
+exclude = ["verificador"]
+
+[profile.release]
+opt-level = "s" # "z" gasta 396M instrucciones por prueba (límite 400M); "s" gasta 280M
+overflow-checks = true
+debug = 0
+strip = "symbols"
+panic = "abort"
+codegen-units = 1
+lto = true

@@ -1,0 +1,7 @@
+[package]
+name = "mesa"
+type = "bin"
+authors = [""]
+
+[dependencies]
+comun = { path = "../comun" }

@@ -128,3 +128,73 @@ async function destaparMias(id) {
   const i = yo(), k = `${id}:${m.mano}`
   if (i < 0 || m.fase === 1) { misCartas = null; return }
   if (m.fase < 2 || (claveCartas === k && misCartas)) return
+  misCartas = null
+  const ts = Date.now()
+  const firmaTxt = Buffer.from(kp.sign(Buffer.from(mensaje(id, m.mano, i, ts)))).toString('base64')
+  try {
+    const ms = await Promise.all(conf.faroleros.map(async u => {
+      const r = await fetch(u + '/mascaras', { method: 'POST', body: JSON.stringify({ mesa: id, mano: m.mano, asiento: i, ts, firma: firmaTxt }) })
+      if (!r.ok) throw new Error()
+      return (await r.json()).masc
+    }))
+    misCartas = [0, 1].map(c => descifrar(Buffer.from(m.cifras[2 * i + c]).toString('hex'), ms.map(x => x[c])))
+    claveCartas = k
+  } catch { avisar('Un farolero no responde: aún no puedo abrir tus cartas.') }
+}
+
+const carta = (c, nueva) => `<div class="carta ${nueva === true ? 'nueva' : ''} p${Math.floor(c / 13)}"><b>${VALORES[c % 13]}</b><s>${PALOS[Math.floor(c / 13)]}</s></div>`
+const DORSO = '<div class="carta dorso"></div>', HUECO = '<div class="carta hueco"></div>'
+const QUE = { reparto: 'Reparto', mesa: 'Cartas de mesa', duelo: 'Duelo', reintento: 'Reintento' }
+
+function pintar() {
+  const i = yo(), n = m.jugadores.length, mano = m.fase > 0, turno = apostando(m.fase)
+  const bote = m.jugadores.reduce((s, j) => s + j.total, 0n)
+  $('.juego').classList.toggle('trabaja', trabajan(m.fase))
+  $('.barra').innerHTML = `<span class="guardia" title="Faroleros encendidos">${[0, 1, 2].map(k => `<i class="${guardia[k] ? 'si' : ''}"></i>`).join('')}</span><span>Mesa ${enMesa}</span><button class="texto" id="verpruebas">Pruebas (${bitacora.filter(x => x.hash).length})</button>`
+  $('#verpruebas').onclick = verPruebas
+
+  // asientos alrededor; el mío siempre abajo
+  const angosto = innerWidth < 760
+  const sillas = m.jugadores.map((j, p) => {
+    const rel = (p - (i < 0 ? 0 : i) + n) % n
+    const ang = Math.PI / 2 + (rel / n) * 2 * Math.PI
+    const x = 50 + Math.cos(ang) * (angosto ? 33 : 41), y = (angosto ? 52 : 48) + Math.sin(ang) * 39
+    const gano = !mano && m.premios[p] > 0n && m.premios.length
+    const [a, b] = m.abiertas.length && !mano ? m.abiertas.slice(2 * p, 2 * p + 2) : [99, 99]
+    let cartas = ''
+    if (a < 52) cartas = carta(a) + carta(b)
+    else if (m.fase >= 2 && !j.retirado && p !== i) cartas = DORSO + DORSO
+    return `<div class="panel asiento ${turno && m.turno === p ? 'turno' : ''} ${mano && j.retirado ? 'fuera' : ''} ${gano ? 'gano' : ''}" style="left:${x}%;top:${y}%">${cartas ? `<div class="fila">${cartas}</div>` : ''}${mano && m.boton === p && p === i ? '<span class="boton">Botón</span>' : ''}<strong>${p === i ? 'Tú' : esc(apodo(j.dir))}</strong><div class="fichas">${f(j.fichas)} fichas</div><div class="puso">${gano ? `+${f(m.premios[p])}` : mano && j.retirado ? 'Se retiró' : j.ronda > 0n ? `Puso ${f(j.ronda)}` : mano && j.fichas === 0n ? 'Va con todo' : '&nbsp;'}</div></div>`
+  }).join('')
+
+  let estado = ocupado
+  if (!estado) {
+    if (m.fase === 1) estado = 'Los faroleros están barajando a ciegas…'
+    else if (m.fase === 9) estado = 'Los faroleros están probando quién gana…'
+    else if (trabajan(m.fase)) estado = `${FASES[m.fase]}…`
+    else if (turno) estado = m.turno === i ? 'Te toca.' : `Le toca a ${apodo(m.jugadores[m.turno].dir)}.`
+    else if (m.premios.length && m.premios.some(x => x > 0n)) {
+      estado = m.jugadores.map((j, p) => (m.premios[p] > 0n ? `${p === i ? 'Te llevas' : apodo(j.dir) + ' se lleva'} ${f(m.premios[p])}` : '')).filter(Boolean).join('. ') + '.'
+    } else estado = n < 2 ? 'Falta alguien con quien jugar.' : 'Todo listo para repartir.'
+  }
+  const comunes = m.fase || m.comunes.length ? `<div class="fila">${[0, 1, 2, 3, 4].map(k => (k < m.comunes.length ? carta(m.comunes[k], k >= pintadas.comunes) : HUECO)).join('')}</div>` : ''
+  $('.lago').innerHTML = `${sillas}<div class="centro"><div class="bote">${mano ? `${f(bote)} <span>en el bote</span>` : ''}</div>${comunes}<div class="estado">${esc(estado)}</div></div>`
+  mandos(i, n, turno)
+  pintadas = { comunes: m.comunes.length, mias: misCartas ? claveCartas : '' }
+}
+
+function mandos(i, n, turno) {
+  const M = $('.mando'), off = ocupado ? 'disabled' : ''
+  const j = m.jugadores[i]
+  let izq = '', der = ''
+  if (!j) {
+    izq = '<div><strong>Estás mirando.</strong></div>'
+    der = m.fase === 0 ? `<button id="sentar" ${off}>Sentarme con 1000 fichas</button>` : '<span>Podrás sentarte al terminar la mano.</span>'
+  } else {
+    const todas = misCartas ? [...misCartas, ...m.comunes] : []
+    izq = `<div class="mia">${misCartas ? `<div class="fila">${misCartas.map(c => carta(c, pintadas.mias !== claveCartas)).join('')}</div>` : ''}<div><strong>${misCartas ? nombreMano(todas) || 'Tus cartas' : `${f(j.fichas)} fichas`}</strong><small>${misCartas ? 'Descifradas solo en tu navegador' : '1 ficha = 1 XLM de prueba'}</small></div></div>`
+    if (m.fase === 0) der = `${n < 6 ? `<button class="vidrio" id="bot" ${off}>Invitar un bot</button>` : ''}<button class="vidrio" id="irme" ${off}>Levantarme</button>${m.jugadores.filter(x => x.fichas > 0n).length > 1 ? `<button class="lima" id="repartir" ${off}>Repartir</button>` : ''}`
+    else if (turno && m.turno === i) {
+      const falta = m.apuesta - j.ronda, tope = j.ronda + j.fichas, min = m.apuesta + m.subida
+      der = `<button class="vidrio" data-j="0" ${off}>Retirarme</button>${falta === 0n ? `<button data-j="1" ${off}>Pasar</button>` : `<button data-j="2" ${off}>Igualar ${f(falta < j.fichas ? falta : j.fichas)}</button>`}`
+      if (tope > min) {

@@ -198,3 +198,133 @@ impl Farol {
         guardar(&env, id, &m);
         Ok(())
     }
+
+    pub fn levantarse(env: Env, id: u32, quien: Address) -> Result<(), Error> {
+        quien.require_auth();
+        let mut m = leer(&env, id)?;
+        en_fase(&m, ESPERA)?;
+        let i = m.jugadores.iter().position(|j| j.dir == quien).ok_or(Error::NoSentado)? as u32;
+        let j = m.jugadores.get_unchecked(i);
+        m.jugadores.remove(i);
+        limpiar_resultado(&env, &mut m);
+        guardar(&env, id, &m);
+        if j.fichas > 0 {
+            fichas(&env).transfer(&env.current_contract_address(), &quien, &j.fichas);
+        }
+        Ok(())
+    }
+
+    /// Empieza una mano: cobra ciegas y llama a los faroleros.
+    pub fn empezar(env: Env, id: u32, quien: Address) -> Result<(), Error> {
+        quien.require_auth();
+        let mut m = leer(&env, id)?;
+        en_fase(&m, ESPERA)?;
+        if !m.jugadores.iter().any(|j| j.dir == quien) {
+            return Err(Error::NoSentado);
+        }
+        // quien quedó sin fichas deja su asiento
+        let mut quedan = Vec::new(&env);
+        for mut j in m.jugadores.iter() {
+            if j.fichas > 0 {
+                j.ronda = 0;
+                j.total = 0;
+                j.retirado = false;
+                j.actuo = false;
+                quedan.push_back(j);
+            }
+        }
+        m.jugadores = quedan;
+        let n = m.jugadores.len();
+        if n < 2 {
+            return Err(Error::FaltanJugadores);
+        }
+        limpiar_resultado(&env, &mut m);
+        m.manos = Vec::new(&env);
+        m.cifras = Vec::new(&env);
+        m.comunes = Vec::new(&env);
+        m.mano += 1;
+        m.boton = (m.boton + 1) % n;
+        // mano a mano, el botón paga la ciega chica
+        let chica = if n == 2 { m.boton } else { (m.boton + 1) % n };
+        let grande = (chica + 1) % n;
+        let (c, g) = (m.ciega / 2, m.ciega);
+        apostar(&mut m, chica, c);
+        apostar(&mut m, grande, g);
+        m.apuesta = m.ciega;
+        m.subida = m.ciega;
+        m.turno = grande; // se avanza al repartir
+        m.fase = REPARTO;
+        m.ledger = env.ledger().sequence();
+        guardar(&env, id, &m);
+        Ok(())
+    }
+
+    /// Los faroleros entregan el mazo sellado y su prueba.
+    pub fn repartir(
+        env: Env,
+        id: u32,
+        raiz: BytesN<32>,
+        manos: Vec<BytesN<32>>,
+        cifras: Vec<BytesN<32>>,
+        prueba: Bytes,
+    ) -> Result<(), Error> {
+        solo_crupier(&env);
+        let mut m = leer(&env, id)?;
+        en_fase(&m, REPARTO)?;
+        if manos.len() != ASIENTOS || cifras.len() != 2 * ASIENTOS {
+            return Err(Error::DatosInvalidos);
+        }
+        // un mazo no se puede volver a usar (ni disfrazado como raiz + p)
+        if raiz.to_array() >= P {
+            return Err(Error::DatosInvalidos);
+        }
+        let k = Clave::Mazo(raiz.clone());
+        if env.storage().persistent().has(&k) {
+            return Err(Error::MazoRepetido);
+        }
+        let mut pi = Bytes::new(&env);
+        num(&mut pi, m.jugadores.len());
+        campo(&mut pi, &raiz);
+        manos.iter().for_each(|x| campo(&mut pi, &x));
+        cifras.iter().for_each(|x| campo(&mut pi, &x));
+        verificar(&env, C_REPARTO, &prueba, &pi)?;
+
+        env.storage().persistent().set(&k, &true);
+        env.storage().persistent().extend_ttl(&k, DIA, 30 * DIA);
+        m.raiz = raiz;
+        m.manos = manos;
+        m.cifras = cifras;
+        m.fase = PREFLOP;
+        seguir(&env, &mut m);
+        guardar(&env, id, &m);
+        Ok(())
+    }
+
+    /// Los faroleros destapan flop (3), turn (1) o river (1).
+    pub fn destapar(env: Env, id: u32, cartas: Vec<u32>, prueba: Bytes) -> Result<(), Error> {
+        solo_crupier(&env);
+        let mut m = leer(&env, id)?;
+        let cuantas = match m.fase {
+            PIDE_FLOP => 3,
+            PIDE_TURN | PIDE_RIVER => 1,
+            _ => return Err(Error::FaseIncorrecta),
+        };
+        if cartas.len() != cuantas {
+            return Err(Error::DatosInvalidos);
+        }
+        let mut pi = Bytes::new(&env);
+        campo(&mut pi, &m.raiz);
+        num(&mut pi, 2 * m.jugadores.len() + m.comunes.len());
+        num(&mut pi, cuantas);
+        for i in 0..3 {
+            num(&mut pi, cartas.get(i).unwrap_or(0));
+        }
+        verificar(&env, C_MESA, &prueba, &pi)?;
+
+        m.comunes.append(&cartas);
+        m.fase += 1;
+        for i in 0..m.jugadores.len() {
+            let mut j = m.jugadores.get_unchecked(i);
+            j.ronda = 0;
+            j.actuo = false;
+            m.jugadores.set(i, j);
